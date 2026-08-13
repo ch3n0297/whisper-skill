@@ -1,0 +1,470 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+DEFAULT_BASE_URL="https://air.cgu.edu.tw/cgullmapi/v1"
+DEFAULT_MODEL="whisper-1"
+DEFAULT_RESPONSE_FORMAT="verbose_json"
+DEFAULT_MAX_UPLOAD_MIB="24"
+
+if [ -n "${XDG_CONFIG_HOME:-}" ]; then
+  DEFAULT_ENV_FILE="$XDG_CONFIG_HOME/whisper/openai.env"
+elif [ -n "${HOME:-}" ]; then
+  DEFAULT_ENV_FILE="$HOME/.config/whisper/openai.env"
+else
+  DEFAULT_ENV_FILE=""
+fi
+
+usage() {
+  cat <<'USAGE'
+Usage:
+  whisper-transcribe INPUT_FILE [options]
+
+Options:
+  --env-file PATH           Source a trusted local env file. Otherwise use the installed config.
+  --base-url URL            OpenAI-compatible base URL. Defaults to OPENAI_BASE_URL or CGU.
+  --api-key-env NAME        Environment variable containing the API key. Default: OPENAI_API_KEY.
+  --model NAME              Transcription model. Default: whisper-1.
+  --response-format FORMAT  API response_format. Default: verbose_json.
+  --language CODE           Optional. Only send when the user explicitly requests it.
+  --unsafe-prompt TEXT      Optional. May bias or hallucinate transcripts; never sent by default.
+  --max-upload-mib N        Client-side upload safety limit. Default: 24 MiB.
+  --out-dir DIR             Output directory. Default: ./transcripts.
+  --overwrite               Reuse an existing timestamped run directory if it already exists.
+  --dry-run                 Write request metadata without extracting audio or calling the API.
+  -h, --help                Show this help.
+
+Outputs are written to <out-dir>/<timestamp>-<input-stem>/.
+USAGE
+}
+
+die() {
+  printf 'Error: %s\n' "$*" >&2
+  if [ -n "${STDERR_LOG:-}" ]; then
+    printf 'Error: %s\n' "$*" >>"$STDERR_LOG"
+  fi
+  exit 1
+}
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || die "Missing dependency: $1"
+}
+
+json_bool() {
+  if [ -n "$1" ]; then
+    printf 'true'
+  else
+    printf 'false'
+  fi
+}
+
+trim_trailing_slashes() {
+  local value="$1"
+  while [ "${value%/}" != "$value" ]; do
+    value="${value%/}"
+  done
+  printf '%s' "$value"
+}
+
+safe_stem() {
+  local name="$1"
+  name="$(basename "$name")"
+  name="${name%.*}"
+  printf '%s' "$name" | tr -c 'A-Za-z0-9._-' '_'
+}
+
+file_size_bytes() {
+  local file="$1"
+  local size
+  if size="$(stat -f '%z' "$file" 2>/dev/null)"; then
+    case "$size" in
+      ''|*[!0-9]*) ;;
+      *)
+        printf '%s' "$size"
+        return
+        ;;
+    esac
+  fi
+  if size="$(stat -c '%s' "$file" 2>/dev/null)"; then
+    case "$size" in
+      ''|*[!0-9]*) ;;
+      *)
+        printf '%s' "$size"
+        return
+        ;;
+    esac
+  fi
+  die "Unable to determine upload file size"
+}
+
+write_request_json() {
+  local fallback_format="${1:-}"
+  local final_format="$2"
+  jq -n \
+    --arg input_file "$INPUT_FILE" \
+    --arg base_url "$BASE_URL" \
+    --arg endpoint "$ENDPOINT" \
+    --arg model "$MODEL" \
+    --arg response_format "$final_format" \
+    --arg fallback_response_format "$fallback_format" \
+    --arg api_key_env "$API_KEY_ENV" \
+    --arg output_dir "$RUN_DIR" \
+    --argjson max_upload_mib "$MAX_UPLOAD_MIB" \
+    --argjson max_upload_bytes "$MAX_UPLOAD_BYTES" \
+    --argjson sent_language "$(json_bool "$LANGUAGE")" \
+    --argjson sent_prompt "$(json_bool "$UNSAFE_PROMPT")" \
+    --argjson dry_run "$(json_bool "$DRY_RUN")" \
+    '{
+      input_file: $input_file,
+      base_url: $base_url,
+      endpoint: $endpoint,
+      model: $model,
+      response_format: $response_format,
+      fallback_response_format: (if $fallback_response_format == "" then null else $fallback_response_format end),
+      api_key_env: $api_key_env,
+      max_upload_mib: $max_upload_mib,
+      max_upload_bytes: $max_upload_bytes,
+      sent_language: $sent_language,
+      sent_prompt: $sent_prompt,
+      dry_run: $dry_run,
+      output_dir: $output_dir
+    }' >"$REQUEST_JSON"
+}
+
+write_preflight_json() {
+  local status="$1"
+  local reason_code="$2"
+  local message="$3"
+  local next_action
+
+  if [ "$status" = "requires_chunking" ]; then
+    next_action="Tell the user no API request was sent, report the measured size and limit, then ask permission to split into the recommended chunks."
+  else
+    next_action="Proceed with the transcription request."
+  fi
+
+  jq -n \
+    --arg status "$status" \
+    --arg reason_code "$reason_code" \
+    --arg message "$message" \
+    --arg input_file "$INPUT_FILE" \
+    --arg next_action "$next_action" \
+    --argjson upload_bytes "$UPLOAD_BYTES" \
+    --argjson max_upload_bytes "$MAX_UPLOAD_BYTES" \
+    --argjson max_upload_mib "$MAX_UPLOAD_MIB" \
+    --argjson estimated_duration_seconds "$ESTIMATED_DURATION_SECONDS" \
+    --argjson recommended_chunk_seconds "$RECOMMENDED_CHUNK_SECONDS" \
+    --argjson estimated_chunk_count "$ESTIMATED_CHUNK_COUNT" \
+    '{
+      schema_version: 1,
+      status: $status,
+      reason_code: (if $reason_code == "" then null else $reason_code end),
+      message: $message,
+      input_file: $input_file,
+      upload_bytes: $upload_bytes,
+      max_upload_bytes: $max_upload_bytes,
+      max_upload_mib: $max_upload_mib,
+      estimated_duration_seconds: $estimated_duration_seconds,
+      recommended_chunk_seconds: $recommended_chunk_seconds,
+      estimated_chunk_count: $estimated_chunk_count,
+      request_allowed: ($status == "ready"),
+      api_request_sent: (if $status == "requires_chunking" then false else null end),
+      next_action: $next_action
+    }' >"$PREFLIGHT_JSON"
+}
+
+post_transcription() {
+  local response_format="$1"
+  local raw_out="$2"
+  local status_out="$3"
+  local curl_output
+  local curl_status
+  local curl_args=(
+    -sS
+    --max-time 600
+    -H "@$AUTH_HEADER_FILE"
+    -F "file=@$AUDIO_FILE"
+    -F "model=$MODEL"
+    -F "response_format=$response_format"
+    -o "$raw_out"
+    -w "HTTP_STATUS=%{http_code}\n"
+    "$ENDPOINT"
+  )
+
+  if [ -n "$LANGUAGE" ]; then
+    curl_args=(-sS --max-time 600 -H "@$AUTH_HEADER_FILE" -F "file=@$AUDIO_FILE" -F "model=$MODEL" -F "response_format=$response_format" -F "language=$LANGUAGE" -o "$raw_out" -w "HTTP_STATUS=%{http_code}\n" "$ENDPOINT")
+  fi
+  if [ -n "$UNSAFE_PROMPT" ]; then
+    curl_args=("${curl_args[@]:0:${#curl_args[@]}-4}" -F "prompt=$UNSAFE_PROMPT" "${curl_args[@]:${#curl_args[@]}-4}")
+  fi
+
+  set +e
+  curl_output="$(curl "${curl_args[@]}" 2>>"$STDERR_LOG")"
+  curl_status=$?
+  set -e
+
+  printf '%s' "$curl_output" >"$status_out"
+  if [ "$curl_status" -ne 0 ]; then
+    return "$curl_status"
+  fi
+  return 0
+}
+
+http_status_from_file() {
+  sed -n 's/^HTTP_STATUS=//p' "$1" | tail -n 1
+}
+
+is_success_status() {
+  case "$1" in
+    2??) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+INPUT_FILE=""
+BASE_URL_INPUT=""
+API_KEY_ENV="OPENAI_API_KEY"
+ENV_FILE=""
+MODEL="$DEFAULT_MODEL"
+REQUESTED_RESPONSE_FORMAT="$DEFAULT_RESPONSE_FORMAT"
+LANGUAGE=""
+UNSAFE_PROMPT=""
+OUT_DIR="./transcripts"
+OVERWRITE=""
+DRY_RUN=""
+MAX_UPLOAD_MIB_INPUT=""
+
+if [ "$#" -eq 0 ]; then
+  usage
+  exit 2
+fi
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    --env-file)
+      ENV_FILE="${2:-}"
+      shift 2
+      ;;
+    --base-url)
+      BASE_URL_INPUT="${2:-}"
+      shift 2
+      ;;
+    --api-key-env)
+      API_KEY_ENV="${2:-}"
+      shift 2
+      ;;
+    --model)
+      MODEL="${2:-}"
+      shift 2
+      ;;
+    --response-format)
+      REQUESTED_RESPONSE_FORMAT="${2:-}"
+      shift 2
+      ;;
+    --language)
+      LANGUAGE="${2:-}"
+      shift 2
+      ;;
+    --unsafe-prompt)
+      UNSAFE_PROMPT="${2:-}"
+      shift 2
+      ;;
+    --max-upload-mib)
+      [ "$#" -ge 2 ] || die "--max-upload-mib requires a positive integer"
+      MAX_UPLOAD_MIB_INPUT="${2:-}"
+      shift 2
+      ;;
+    --out-dir)
+      OUT_DIR="${2:-}"
+      shift 2
+      ;;
+    --overwrite)
+      OVERWRITE="1"
+      shift
+      ;;
+    --dry-run)
+      DRY_RUN="1"
+      shift
+      ;;
+    --)
+      shift
+      break
+      ;;
+    -*)
+      die "Unknown option: $1"
+      ;;
+    *)
+      if [ -n "$INPUT_FILE" ]; then
+        die "Only one INPUT_FILE is supported"
+      fi
+      INPUT_FILE="$1"
+      shift
+      ;;
+  esac
+done
+
+[ -n "$INPUT_FILE" ] || die "Missing INPUT_FILE"
+[ -f "$INPUT_FILE" ] || die "Input file not found: $INPUT_FILE"
+[ -n "$API_KEY_ENV" ] || die "--api-key-env cannot be empty"
+[ -n "$MODEL" ] || die "--model cannot be empty"
+[ -n "$REQUESTED_RESPONSE_FORMAT" ] || die "--response-format cannot be empty"
+
+need_cmd ffmpeg
+need_cmd jq
+
+if [ -n "$ENV_FILE" ]; then
+  [ -f "$ENV_FILE" ] || die "Env file not found: $ENV_FILE"
+  set -a
+  # shellcheck disable=SC1090
+  source "$ENV_FILE"
+  set +a
+elif [ -n "$DEFAULT_ENV_FILE" ] && [ -f "$DEFAULT_ENV_FILE" ]; then
+  EXISTING_API_KEY="${!API_KEY_ENV-}"
+  EXISTING_BASE_URL="${OPENAI_BASE_URL-}"
+  set -a
+  # shellcheck disable=SC1090
+  source "$DEFAULT_ENV_FILE"
+  set +a
+  if [ -n "$EXISTING_API_KEY" ]; then
+    printf -v "$API_KEY_ENV" '%s' "$EXISTING_API_KEY"
+    export "${API_KEY_ENV?}"
+  fi
+  if [ -n "$EXISTING_BASE_URL" ]; then
+    OPENAI_BASE_URL="$EXISTING_BASE_URL"
+    export OPENAI_BASE_URL
+  fi
+fi
+
+BASE_URL="${BASE_URL_INPUT:-${OPENAI_BASE_URL:-$DEFAULT_BASE_URL}}"
+BASE_URL="$(trim_trailing_slashes "$BASE_URL")"
+ENDPOINT="$BASE_URL/audio/transcriptions"
+
+MAX_UPLOAD_MIB="${MAX_UPLOAD_MIB_INPUT:-${WHISPER_MAX_UPLOAD_MIB:-$DEFAULT_MAX_UPLOAD_MIB}}"
+case "$MAX_UPLOAD_MIB" in
+  ''|*[!0-9]*) die "--max-upload-mib must be a positive integer" ;;
+esac
+[ "$MAX_UPLOAD_MIB" -gt 0 ] || die "--max-upload-mib must be greater than zero"
+MAX_UPLOAD_BYTES="$((MAX_UPLOAD_MIB * 1024 * 1024))"
+
+TIMESTAMP="$(date '+%Y%m%d-%H%M%S')"
+STEM="$(safe_stem "$INPUT_FILE")"
+RUN_DIR="$OUT_DIR/$TIMESTAMP-$STEM"
+if [ -e "$RUN_DIR" ] && [ -z "$OVERWRITE" ]; then
+  die "Output run directory already exists: $RUN_DIR"
+fi
+mkdir -p "$RUN_DIR"
+
+REQUEST_JSON="$RUN_DIR/request.json"
+RAW_RESPONSE="$RUN_DIR/response.raw"
+RESPONSE_JSON="$RUN_DIR/response.json"
+TRANSCRIPT_TXT="$RUN_DIR/transcript.txt"
+SEGMENTS_TXT="$RUN_DIR/segments.txt"
+STDERR_LOG="$RUN_DIR/stderr.log"
+PREFLIGHT_JSON="$RUN_DIR/preflight.json"
+: >"$STDERR_LOG"
+
+write_request_json "" "$REQUESTED_RESPONSE_FORMAT"
+
+if [ -n "$DRY_RUN" ]; then
+  printf 'dry-run: request metadata written, API call skipped\n' >>"$STDERR_LOG"
+  printf '%s\n' "$RUN_DIR"
+  exit 0
+fi
+
+TMP_DIR="$(mktemp -d)"
+cleanup() {
+  rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT
+
+AUDIO_FILE="$TMP_DIR/input.wav"
+
+ffmpeg -y -i "$INPUT_FILE" -vn -ac 1 -ar 16000 -c:a pcm_s16le "$AUDIO_FILE" >>"$STDERR_LOG" 2>&1 \
+  || die "ffmpeg failed while extracting audio"
+
+UPLOAD_BYTES="$(file_size_bytes "$AUDIO_FILE")"
+if [ "$UPLOAD_BYTES" -gt 44 ]; then
+  ESTIMATED_DURATION_SECONDS="$(( (UPLOAD_BYTES - 44) / 32000 ))"
+else
+  ESTIMATED_DURATION_SECONDS="0"
+fi
+RECOMMENDED_CHUNK_SECONDS="$((MAX_UPLOAD_BYTES * 9 / 10 / 32000))"
+[ "$RECOMMENDED_CHUNK_SECONDS" -gt 0 ] || RECOMMENDED_CHUNK_SECONDS="1"
+[ "$RECOMMENDED_CHUNK_SECONDS" -le 600 ] || RECOMMENDED_CHUNK_SECONDS="600"
+if [ "$ESTIMATED_DURATION_SECONDS" -gt 0 ]; then
+  ESTIMATED_CHUNK_COUNT="$(( (ESTIMATED_DURATION_SECONDS + RECOMMENDED_CHUNK_SECONDS - 1) / RECOMMENDED_CHUNK_SECONDS ))"
+else
+  ESTIMATED_CHUNK_COUNT="1"
+fi
+
+if [ "$UPLOAD_BYTES" -gt "$MAX_UPLOAD_BYTES" ]; then
+  write_preflight_json \
+    "requires_chunking" \
+    "UPLOAD_FILE_TOO_LARGE" \
+    "Decoded upload audio exceeds the client-side safety limit; no API request was sent."
+  printf 'WHISPER_PREFLIGHT_BLOCKED reason_code=UPLOAD_FILE_TOO_LARGE preflight_json=%s\n' "$PREFLIGHT_JSON" >&2
+  printf 'WHISPER_PREFLIGHT_BLOCKED reason_code=UPLOAD_FILE_TOO_LARGE preflight_json=%s\n' "$PREFLIGHT_JSON" >>"$STDERR_LOG"
+  printf '%s\n' "$RUN_DIR"
+  exit 3
+fi
+
+write_preflight_json \
+  "ready" \
+  "" \
+  "Decoded upload audio is within the client-side safety limit."
+
+need_cmd curl
+API_KEY="${!API_KEY_ENV-}"
+[ -n "$API_KEY" ] || die "Missing API key environment variable: $API_KEY_ENV"
+AUTH_HEADER_FILE="$TMP_DIR/auth-header"
+printf 'Authorization: Bearer %s\n' "$API_KEY" >"$AUTH_HEADER_FILE"
+chmod 600 "$AUTH_HEADER_FILE"
+
+STATUS_FILE="$TMP_DIR/status"
+if ! post_transcription "$REQUESTED_RESPONSE_FORMAT" "$RAW_RESPONSE" "$STATUS_FILE"; then
+  die "curl failed while calling transcription endpoint"
+fi
+HTTP_STATUS="$(http_status_from_file "$STATUS_FILE")"
+
+FINAL_RESPONSE_FORMAT="$REQUESTED_RESPONSE_FORMAT"
+FALLBACK_RESPONSE_FORMAT=""
+if ! is_success_status "$HTTP_STATUS"; then
+  if [ "$REQUESTED_RESPONSE_FORMAT" = "verbose_json" ] \
+    && [ "$HTTP_STATUS" = "400" ] \
+    && grep -Fq "response_format" "$RAW_RESPONSE"; then
+    cp "$RAW_RESPONSE" "$RUN_DIR/response.verbose_json-error.raw"
+    printf 'verbose_json request returned HTTP %s; retrying with response_format=json\n' "$HTTP_STATUS" >>"$STDERR_LOG"
+    FALLBACK_RESPONSE_FORMAT="json"
+    FINAL_RESPONSE_FORMAT="json"
+    if ! post_transcription "json" "$RAW_RESPONSE" "$STATUS_FILE"; then
+      die "curl failed while retrying with response_format=json"
+    fi
+    HTTP_STATUS="$(http_status_from_file "$STATUS_FILE")"
+  fi
+fi
+
+write_request_json "$FALLBACK_RESPONSE_FORMAT" "$FINAL_RESPONSE_FORMAT"
+printf 'HTTP_STATUS=%s response_format=%s\n' "$HTTP_STATUS" "$FINAL_RESPONSE_FORMAT" >>"$STDERR_LOG"
+
+if ! is_success_status "$HTTP_STATUS"; then
+  die "Transcription endpoint returned HTTP $HTTP_STATUS"
+fi
+
+if ! jq '.' "$RAW_RESPONSE" >"$RESPONSE_JSON" 2>>"$STDERR_LOG"; then
+  die "Transcription endpoint returned non-JSON response"
+fi
+
+TEXT="$(jq -r '.text // empty' "$RESPONSE_JSON")"
+[ -n "$TEXT" ] || die "Transcription response did not contain non-empty text"
+printf '%s\n' "$TEXT" >"$TRANSCRIPT_TXT"
+
+if jq -e '(.segments // null) | type == "array"' "$RESPONSE_JSON" >/dev/null 2>&1; then
+  jq -r '.segments[] | "[\(.start)-\(.end)] \(.text)"' "$RESPONSE_JSON" >"$SEGMENTS_TXT"
+else
+  printf '%s\n' "$TEXT" >"$SEGMENTS_TXT"
+fi
+
+printf '%s\n' "$RUN_DIR"

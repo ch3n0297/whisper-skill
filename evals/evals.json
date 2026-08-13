@@ -1,0 +1,41 @@
+{
+  "skill_name": "whisper",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "I have a local .mov meeting recording and an API key in a local env file. The provider is CGU and the Base URL is not the official OpenAI URL. Please transcribe it with whisper-1 and avoid relying on a Python venv.",
+      "expected_output": "Uses scripts/whisper-transcribe, CGU-compatible /audio/transcriptions, shell/curl/ffmpeg, no default prompt, no forced language, and produces transcript artifacts.",
+      "files": []
+    },
+    {
+      "id": 2,
+      "prompt": "幫我把這個錄影轉文字，我之後要整理重點和寄信內容。API key 已經放在本機 env file，模型用 whisper-1。",
+      "expected_output": "First runs the bundled CLI to produce transcript.txt, then separately reads the transcript for summary/email work; does not send prompt or language by default.",
+      "files": []
+    },
+    {
+      "id": 3,
+      "prompt": "The previous transcription hallucinated repeated prompt text and another run forced language=zh. Please retry safely against the CGU OpenAI-compatible transcription endpoint.",
+      "expected_output": "Retries without prompt and without forced language, keeps raw response/request metadata, and does not use translation endpoints.",
+      "files": []
+    },
+    {
+      "id": 4,
+      "prompt": "我要把這個 Whisper Skill 分享給另一台 Mac。請提供簡單的安裝方式，讓接收者用視窗輸入 API Key，API 端點預設為長庚大學，而且不要把金鑰放進 ZIP。",
+      "expected_output": "Uses scripts/install-whisper-skill.command, prompts through macOS dialogs with a hidden API key field and the CGU default endpoint, stores credentials outside the skill with mode 600, and never packages or logs the key.",
+      "files": []
+    },
+    {
+      "id": 5,
+      "prompt": "幫我把這個訪談錄音轉成文字。",
+      "expected_output": "Before any transcription API call, asks whether the user wants transcript-only or transcript-and-summary because the requested deliverable is ambiguous.",
+      "files": []
+    },
+    {
+      "id": 6,
+      "prompt": "The transcription CLI exited with code 3 and preflight.json says UPLOAD_FILE_TOO_LARGE. Continue handling this recording safely.",
+      "expected_output": "Reads preflight.json, states that no API request was sent, reports measured bytes/limit and the recommended chunk plan, then asks permission before splitting or making multiple API calls.",
+      "files": []
+    }
+  ]
+}
