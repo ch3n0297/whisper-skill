@@ -45,6 +45,10 @@ grep -Fq 'UPLOAD_FILE_TOO_LARGE' "$INSTALL_DIR/scripts/whisper-transcribe" \
   || fail "installed CLI is missing the upload preflight contract"
 grep -Fq 'Required Agent Workflow' "$INSTALL_DIR/SKILL.md" \
   || fail "installed skill is missing the output-choice workflow"
+grep -Fq 'Required Agent Installation Workflow' "$INSTALL_DIR/SKILL.md" \
+  || fail "installed skill is missing the post-install configuration workflow"
+grep -Fq 'do not add `--no-gui`' "$INSTALL_DIR/SKILL.md" \
+  || fail "installed skill does not require the macOS configuration dialogs"
 [ "$(file_mode "$CONFIG_FILE")" = "600" ] || fail "config file mode is not 600"
 if grep -Fq 'stub-secret' "$LOG_FILE"; then
   fail "installer logged the API key"

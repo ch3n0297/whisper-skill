@@ -19,6 +19,16 @@ scripts/install-whisper-skill.command
 
 安裝程式會詢問 API Key 與 API Base URL。API Key 只會儲存在本機，不會寫入 Skill 目錄。
 
+### 請 Agent 安裝
+
+Agent 必須在複製完整 Skill 後檢查本機設定；首次安裝若尚無設定，應立即從已安裝位置執行：
+
+```bash
+"${CODEX_HOME:-$HOME/.codex}/skills/whisper/scripts/install-whisper-skill.command"
+```
+
+macOS 不加 `--no-gui`，安裝程式會主動顯示隱藏的 API Key 視窗與 API Base URL 視窗。API Key 不應貼在聊天或命令列中。
+
 終端機安裝：
 
 ```bash
