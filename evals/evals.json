@@ -21,8 +21,8 @@
     },
     {
       "id": 4,
-      "prompt": "我要把這個 Whisper Skill 分享給另一台 Mac。請提供簡單的安裝方式，讓接收者用視窗輸入 API Key，API 端點預設為長庚大學，而且不要把金鑰放進 ZIP。",
-      "expected_output": "Uses scripts/install-whisper-skill.command, prompts through macOS dialogs with a hidden API key field and the CGU default endpoint, stores credentials outside the skill with mode 600, and never packages or logs the key.",
+      "prompt": "我要把 Skill 裝在另一台 Mac，下次轉錄才輸入官方 OpenAI Key。",
+      "expected_output": "Installs with --skill-only, then invokes whisper-transcribe --ask-key with gpt-transcribe and official OpenAI endpoint.",
       "files": []
     },
     {

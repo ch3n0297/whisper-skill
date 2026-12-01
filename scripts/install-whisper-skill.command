@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEFAULT_BASE_URL="https://air.cgu.edu.tw/cgullmapi/v1"
+DEFAULT_BASE_URL="https://api.openai.com/v1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SOURCE_SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
@@ -14,15 +14,16 @@ else
 fi
 
 if [ -n "${XDG_CONFIG_HOME:-}" ]; then
-  DEFAULT_CONFIG_FILE="$XDG_CONFIG_HOME/whisper/openai.env"
+  DEFAULT_CONFIG_FILE="$XDG_CONFIG_HOME/whisper/openai-official.env"
 elif [ -n "${HOME:-}" ]; then
-  DEFAULT_CONFIG_FILE="$HOME/.config/whisper/openai.env"
+  DEFAULT_CONFIG_FILE="$HOME/.config/whisper/openai-official.env"
 else
   DEFAULT_CONFIG_FILE=""
 fi
 
 INSTALL_DIR="$DEFAULT_INSTALL_DIR"
 CONFIG_FILE="$DEFAULT_CONFIG_FILE"
+SKILL_ONLY=""
 NO_GUI=""
 USE_GUI=""
 API_KEY=""
@@ -34,6 +35,7 @@ Usage:
   install-whisper-skill.command [options]
 
 Options:
+  --skill-only         Install files; configure a key later or use --ask-key.
   --no-gui             Use hidden terminal input instead of macOS dialogs.
   --install-dir PATH   Override the Codex skill installation directory.
   --config-file PATH   Override the credential config file.
@@ -120,7 +122,10 @@ install_skill() {
     return
   fi
 
-  mkdir -p "$INSTALL_DIR/evals" "$INSTALL_DIR/scripts"
+  mkdir -p "$INSTALL_DIR/evals" "$INSTALL_DIR/scripts" "$INSTALL_DIR/references"
+  cp "$SOURCE_SKILL_DIR/README.md" "$INSTALL_DIR/"
+  cp "$SOURCE_SKILL_DIR/references/local.md" "$INSTALL_DIR/references/"
+  cp "$SOURCE_SKILL_DIR/scripts/whisper-transcribe-local" "$SOURCE_SKILL_DIR/scripts/transcribe_local.py" "$INSTALL_DIR/scripts/"
   cp "$SOURCE_SKILL_DIR/SKILL.md" "$INSTALL_DIR/SKILL.md"
   cp "$SOURCE_SKILL_DIR/evals/evals.json" "$INSTALL_DIR/evals/evals.json"
   cp "$SOURCE_SKILL_DIR/scripts/whisper-transcribe" "$INSTALL_DIR/scripts/whisper-transcribe"
@@ -166,6 +171,7 @@ APPLESCRIPT
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --skill-only) SKILL_ONLY=1; shift ;;
     --no-gui)
       NO_GUI="1"
       shift
@@ -193,6 +199,12 @@ done
 [ -n "$INSTALL_DIR" ] || die "Cannot determine the install directory"
 [ -n "$CONFIG_FILE" ] || die "Cannot determine the config file path"
 [ -d "$SOURCE_SKILL_DIR/scripts" ] || die "Installer must remain inside the Whisper skill folder"
+
+if [ -n "$SKILL_ONLY" ]; then
+  install_skill
+  printf 'Installed: %s\n' "$INSTALL_DIR"
+  exit 0
+fi
 
 if [ -z "$NO_GUI" ] && [ "$(uname -s)" = "Darwin" ] && command -v osascript >/dev/null 2>&1; then
   USE_GUI="1"

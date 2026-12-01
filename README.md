@@ -1,45 +1,23 @@
-# Whisper Skill for Codex
+# Whisper 語音轉錄 Skill
 
-使用 OpenAI 相容語音轉錄 API 的 Codex Skill，預設支援長庚大學 CGU LLM API。
+將錄音或影片送至 OpenAI 官方 API，以 `gpt-transcribe` 產生逐字稿。需 Bash、curl、ffmpeg 和 jq。指定本機離線轉錄時，可使用附帶的 [Whisper large-v3 指南](references/local.md)。
 
-## 需求
+## 安裝到另一台電腦
 
-- macOS
-- `curl`
-- `ffmpeg`
-- `jq`
-
-## 安裝
-
-下載或 clone 此 repository，接著雙擊：
-
-```text
-scripts/install-whisper-skill.command
-```
-
-安裝程式會詢問 API Key 與 API Base URL。API Key 只會儲存在本機，不會寫入 Skill 目錄。
-
-### 請 Agent 安裝
-
-Agent 必須在複製完整 Skill 後檢查本機設定；首次安裝若尚無設定，應立即從已安裝位置執行：
+在下載並解壓的 Skill 根目錄執行：
 
 ```bash
-"${CODEX_HOME:-$HOME/.codex}/skills/whisper/scripts/install-whisper-skill.command"
+./scripts/install-whisper-skill.command --skill-only
 ```
 
-macOS 不加 `--no-gui`，安裝程式會主動顯示隱藏的 API Key 視窗與 API Base URL 視窗。API Key 不應貼在聊天或命令列中。
+重新開啟 Codex 對話，即可輸入「用 whisper 轉錄這個檔案」。其他支援 SKILL.md 的工具也可直接載入整個資料夾。
 
-終端機安裝：
+## 在任意目錄執行
 
 ```bash
-./scripts/install-whisper-skill.command --no-gui
+"${CODEX_HOME:-$HOME/.codex}/skills/whisper/scripts/whisper-transcribe" "/path/to/recording.mov" --ask-key --out-dir ./transcripts
 ```
 
-## 使用
+`--ask-key` 會在 macOS 開啟隱藏輸入框，Linux 則在終端隱藏輸入。這個模式固定連到 `https://api.openai.com/v1`，金鑰僅供當次執行。自動化工作可提供 `OPENAI_API_KEY` 並省略 `--ask-key`。若要在裝置保存金鑰，可執行安裝程式而省略 `--skill-only`。
 
-```bash
-~/.codex/skills/whisper/scripts/whisper-transcribe INPUT_FILE \
-  --out-dir ./transcripts
-```
-
-完整行為與安全規則請參閱 [SKILL.md](SKILL.md)。
+每次轉錄會在輸出目錄下建立獨立子目錄。閱讀 `transcript.txt` 即可取得全文。時間戳依服務回傳內容而定。其他相容服務可用 `--env-file` 提供各自的金鑰與網址，並以 `--model` 指定服務商支援的模型。舊版長庚或其他供應商的設定可用這個方式明確選取。

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+LOCAL_PYTHON="${WHISPER_LOCAL_PYTHON:-$HOME/.local/share/whisper-local/.venv/bin/python}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+if [ ! -x "$LOCAL_PYTHON" ]; then
+  echo "Local Whisper environment missing. See references/local.md in this skill." >&2
+  exit 1
+fi
+exec "$LOCAL_PYTHON" "$SCRIPT_DIR/transcribe_local.py" "$@"
