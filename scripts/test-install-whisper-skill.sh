@@ -28,7 +28,7 @@ TMP_ROOT="$(mktemp -d)"
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
 INSTALL_DIR="$TMP_ROOT/codex/skills/whisper"
-CONFIG_FILE="$TMP_ROOT/config/whisper/openai.env"
+CONFIG_FILE="$TMP_ROOT/config/whisper/openai-official.env"
 LOG_FILE="$TMP_ROOT/install.log"
 
 printf 'stub-secret\n\n' | "$INSTALLER" \
@@ -58,11 +58,11 @@ unset OPENAI_API_KEY OPENAI_BASE_URL
 # shellcheck disable=SC1090
 source "$CONFIG_FILE"
 [ "$OPENAI_API_KEY" = "stub-secret" ] || fail "API key did not round-trip"
-[ "$OPENAI_BASE_URL" = "https://air.cgu.edu.tw/cgullmapi/v1" ] || fail "default Base URL was not saved"
+[ "$OPENAI_BASE_URL" = "https://api.openai.com/v1" ] || fail "default Base URL was not saved"
 
 # shellcheck disable=SC2016
 SPECIAL_KEY='stub secret $value "quoted"'
-CUSTOM_CONFIG="$TMP_ROOT/custom/whisper/openai.env"
+CUSTOM_CONFIG="$TMP_ROOT/custom/whisper/openai-official.env"
 printf '%s\n%s\n' "$SPECIAL_KEY" 'https://provider.example/v1/' | "$INSTALLER" \
   --no-gui \
   --install-dir "$INSTALL_DIR" \
@@ -77,7 +77,7 @@ if grep -Fq "$SPECIAL_KEY" "$TMP_ROOT/custom.log"; then
   fail "installer logged the special API key"
 fi
 
-INVALID_CONFIG="$TMP_ROOT/invalid/whisper/openai.env"
+INVALID_CONFIG="$TMP_ROOT/invalid/whisper/openai-official.env"
 if printf 'stub-secret\nftp://invalid.example\n' | "$INSTALLER" \
   --no-gui \
   --install-dir "$INSTALL_DIR" \

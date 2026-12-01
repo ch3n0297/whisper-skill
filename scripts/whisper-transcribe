@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEFAULT_BASE_URL="https://air.cgu.edu.tw/cgullmapi/v1"
-DEFAULT_MODEL="whisper-1"
-DEFAULT_RESPONSE_FORMAT="verbose_json"
+DEFAULT_BASE_URL="https://api.openai.com/v1"
+DEFAULT_MODEL="gpt-transcribe"
+DEFAULT_RESPONSE_FORMAT="json"
 DEFAULT_MAX_UPLOAD_MIB="24"
 
 if [ -n "${XDG_CONFIG_HOME:-}" ]; then
-  DEFAULT_ENV_FILE="$XDG_CONFIG_HOME/whisper/openai.env"
+  DEFAULT_ENV_FILE="$XDG_CONFIG_HOME/whisper/openai-official.env"
 elif [ -n "${HOME:-}" ]; then
-  DEFAULT_ENV_FILE="$HOME/.config/whisper/openai.env"
+  DEFAULT_ENV_FILE="$HOME/.config/whisper/openai-official.env"
 else
   DEFAULT_ENV_FILE=""
 fi
@@ -20,11 +20,12 @@ Usage:
   whisper-transcribe INPUT_FILE [options]
 
 Options:
+  --ask-key                 Prompt privately for a one-time official OpenAI key.
   --env-file PATH           Source a trusted local env file. Otherwise use the installed config.
-  --base-url URL            OpenAI-compatible base URL. Defaults to OPENAI_BASE_URL or CGU.
+  --base-url URL            OpenAI-compatible base URL. Defaults to OPENAI_BASE_URL or the official OpenAI endpoint.
   --api-key-env NAME        Environment variable containing the API key. Default: OPENAI_API_KEY.
-  --model NAME              Transcription model. Default: whisper-1.
-  --response-format FORMAT  API response_format. Default: verbose_json.
+  --model NAME              Transcription model. Default: gpt-transcribe.
+  --response-format FORMAT  API response_format. Default: json.
   --language CODE           Optional. Only send when the user explicitly requests it.
   --unsafe-prompt TEXT      Optional. May bias or hallucinate transcripts; never sent by default.
   --max-upload-mib N        Client-side upload safety limit. Default: 24 MiB.
@@ -224,6 +225,7 @@ INPUT_FILE=""
 BASE_URL_INPUT=""
 API_KEY_ENV="OPENAI_API_KEY"
 ENV_FILE=""
+ASK_KEY=""
 MODEL="$DEFAULT_MODEL"
 REQUESTED_RESPONSE_FORMAT="$DEFAULT_RESPONSE_FORMAT"
 LANGUAGE=""
@@ -243,6 +245,10 @@ while [ "$#" -gt 0 ]; do
     -h|--help)
       usage
       exit 0
+      ;;
+    --ask-key)
+      ASK_KEY=1
+      shift
       ;;
     --env-file)
       ENV_FILE="${2:-}"
@@ -315,7 +321,10 @@ done
 need_cmd ffmpeg
 need_cmd jq
 
-if [ -n "$ENV_FILE" ]; then
+if [ -n "$ASK_KEY" ]; then
+  [ -z "$ENV_FILE" ] && [ -z "$BASE_URL_INPUT" ] || die "--ask-key uses the official endpoint and cannot be combined with --env-file or --base-url"
+  BASE_URL_INPUT="$DEFAULT_BASE_URL"
+elif [ -n "$ENV_FILE" ]; then
   [ -f "$ENV_FILE" ] || die "Env file not found: $ENV_FILE"
   set -a
   # shellcheck disable=SC1090
@@ -418,6 +427,22 @@ write_preflight_json \
 
 need_cmd curl
 API_KEY="${!API_KEY_ENV-}"
+if [ -n "$ASK_KEY" ]; then
+  if [ "$(uname -s)" = Darwin ] && command -v osascript >/dev/null; then
+    API_KEY="$(osascript <<'APPLESCRIPT'
+tell application "System Events"
+  activate
+  set entry to display dialog "輸入本次轉錄使用的 OpenAI API Key（api.openai.com）。" default answer "" with hidden answer buttons {"取消", "轉錄"} default button "轉錄" cancel button "取消" with title "OpenAI 語音轉錄"
+  return text returned of entry
+end tell
+APPLESCRIPT
+)" || exit 130
+  else
+    printf 'OpenAI API Key: ' >/dev/tty
+    IFS= read -rs API_KEY </dev/tty || die "Could not read key from terminal"
+    printf '\n' >/dev/tty
+  fi
+fi
 [ -n "$API_KEY" ] || die "Missing API key environment variable: $API_KEY_ENV"
 AUTH_HEADER_FILE="$TMP_DIR/auth-header"
 printf 'Authorization: Bearer %s\n' "$API_KEY" >"$AUTH_HEADER_FILE"

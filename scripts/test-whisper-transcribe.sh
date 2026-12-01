@@ -151,10 +151,10 @@ assert_file "$RUN1/request.json"
 assert_file "$RUN1/preflight.json"
 assert_file "$RUN1/stderr.log"
 assert_contains "$RUN1/transcript.txt" "hello transcript"
-assert_json "$RUN1/request.json" '.base_url == "https://air.cgu.edu.tw/cgullmapi/v1"'
-assert_json "$RUN1/request.json" '.endpoint == "https://air.cgu.edu.tw/cgullmapi/v1/audio/transcriptions"'
-assert_json "$RUN1/request.json" '.model == "whisper-1"'
-assert_json "$RUN1/request.json" '.response_format == "verbose_json"'
+assert_json "$RUN1/request.json" '.base_url == "https://api.openai.com/v1"'
+assert_json "$RUN1/request.json" '.endpoint == "https://api.openai.com/v1/audio/transcriptions"'
+assert_json "$RUN1/request.json" '.model == "gpt-transcribe"'
+assert_json "$RUN1/request.json" '.response_format == "json"'
 assert_json "$RUN1/request.json" '.sent_language == false'
 assert_json "$RUN1/request.json" '.sent_prompt == false'
 assert_json "$RUN1/request.json" '.max_upload_mib == 24'
@@ -164,14 +164,14 @@ assert_json "$RUN1/preflight.json" '.request_allowed == true'
 assert_json "$RUN1/preflight.json" '.api_request_sent == null'
 assert_not_contains "$RUN1/request.json" "stub-secret"
 assert_not_contains "$RUN1/preflight.json" "stub-secret"
-assert_contains "$TMP_ROOT/default/logs/curl.args" "https://air.cgu.edu.tw/cgullmapi/v1/audio/transcriptions"
-assert_contains "$TMP_ROOT/default/logs/curl.args" "model=whisper-1"
-assert_contains "$TMP_ROOT/default/logs/curl.args" "response_format=verbose_json"
+assert_contains "$TMP_ROOT/default/logs/curl.args" "https://api.openai.com/v1/audio/transcriptions"
+assert_contains "$TMP_ROOT/default/logs/curl.args" "model=gpt-transcribe"
+assert_contains "$TMP_ROOT/default/logs/curl.args" "response_format=json"
 assert_not_contains "$TMP_ROOT/default/logs/curl.args" "prompt="
 assert_not_contains "$TMP_ROOT/default/logs/curl.args" "language=zh"
 
 OUT2="$TMP_ROOT/out-fallback"
-run_with_stubs "$TMP_ROOT/fallback" reject_verbose "$INPUT" --env-file "$ENV_FILE" --out-dir "$OUT2"
+run_with_stubs "$TMP_ROOT/fallback" reject_verbose "$INPUT" --response-format verbose_json --env-file "$ENV_FILE" --out-dir "$OUT2"
 RUN2="$(find "$OUT2" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
 [ -n "$RUN2" ] || fail "fallback run directory not created"
 assert_contains "$RUN2/transcript.txt" "fallback ok"
@@ -232,7 +232,7 @@ fi
 
 AUTO_CONFIG_HOME="$TMP_ROOT/auto-config"
 mkdir -p "$AUTO_CONFIG_HOME/whisper" "$TMP_ROOT/auto-config-run/logs"
-printf 'OPENAI_API_KEY=auto-config-secret\nOPENAI_BASE_URL=https://example.test/v1\n' >"$AUTO_CONFIG_HOME/whisper/openai.env"
+printf 'OPENAI_API_KEY=auto-config-secret\nOPENAI_BASE_URL=https://example.test/v1\n' >"$AUTO_CONFIG_HOME/whisper/openai-official.env"
 : >"$TMP_ROOT/auto-config-run/logs/curl.args"
 : >"$TMP_ROOT/auto-config-run/logs/ffmpeg.args"
 OUT5="$TMP_ROOT/out-auto-config"
@@ -277,7 +277,7 @@ test ! -e "$RUN6/response.raw" || fail "oversize preflight unexpectedly created 
 
 OUT7="$TMP_ROOT/out-provider-413"
 if run_with_stubs "$TMP_ROOT/provider-413" too_large \
-  "$INPUT" --env-file "$ENV_FILE" --out-dir "$OUT7" >"$TMP_ROOT/provider-413.out" 2>&1; then
+  "$INPUT" --response-format verbose_json --env-file "$ENV_FILE" --out-dir "$OUT7" >"$TMP_ROOT/provider-413.out" 2>&1; then
   fail "provider 413 run unexpectedly succeeded"
 fi
 RUN7="$(find "$OUT7" -mindepth 1 -maxdepth 1 -type d | head -n 1)"

@@ -1,31 +1,23 @@
 ---
 name: whisper
-description: Use when installing or configuring this Whisper skill, or when transcribing local audio or video files with Whisper, OpenAI-compatible audio transcriptions, CGU LLM API, STT, meeting recordings, subtitles, or transcript extraction.
+description: Install or configure Whisper, and transcribe audio or video using local OpenAI Whisper large-v3 or an OpenAI-compatible transcription API. Use for meeting recordings, subtitles, and timestamped transcripts.
 ---
 
 # Whisper
 
-Use the bundled CLI first for local audio/video transcription. It encodes the workflow that was verified against the CGU OpenAI-compatible API and avoids rebuilding ad hoc Python Whisper environments.
+An unspecified transcription request uses the official OpenAI API and gpt-transcribe by default. Select local Whisper only when explicitly requested. When an official key is needed for a single run, use --ask-key. Keep the key ephemeral unless the user requests storage.
 
-## Required Agent Installation Workflow
+Honor the requested backend and the established workflow in the conversation. For local or offline transcription, use `scripts/whisper-transcribe-local` and read [local setup and operation](references/local.md). For API transcription, use `scripts/whisper-transcribe` and the API workflow below. Do not silently fall back from local inference to uploading audio.
 
-When a user asks an Agent to install this Skill:
+The local backend uses OpenAI official large-v3 weights and implementation. Its reusable environment and model are separate from the skill folder. API credentials, upload limits, and approval for multiple paid requests apply only to the API backend.
 
-1. Install the complete Skill folder at `${CODEX_HOME:-$HOME/.codex}/skills/whisper`. Copying the files alone is not a completed first-time installation.
-2. If `${XDG_CONFIG_HOME:-$HOME/.config}/whisper/openai.env` is missing or empty, immediately run the installer from the installed path and wait for it to finish:
+## Required Agent Installation Workflow for API
 
-   ```bash
-   "${CODEX_HOME:-$HOME/.codex}/skills/whisper/scripts/install-whisper-skill.command"
-   ```
+Install with `scripts/install-whisper-skill.command --skill-only` to copy all resources. Run the bundled scripts relative to this skill's directory, from any working directory. For a one-time key use `scripts/whisper-transcribe INPUT --ask-key`. This prompts on macOS in a hidden dialog (on other systems via the terminal) after the upload size check, and sends requests to the official OpenAI endpoint.
 
-   On macOS, do not add `--no-gui`: the installer must show the hidden API Key dialog followed by the API Base URL dialog, defaulting to `https://air.cgu.edu.tw/cgullmapi/v1`.
-3. Never ask the user to paste an API key into chat, pass it in a command, or print configuration contents. The installer dialog owns credential collection.
-4. After a successful installer exit, verify only that the config file is non-empty and has mode `600`, then check for `curl`, `ffmpeg`, and `jq`. Do not display or source the config while verifying it.
-5. If the user cancels or the installer fails, report that the Skill files are installed but configuration is incomplete. Do not make a transcription API request.
+For persistent setup explicitly requested by the user, run the installer without --skill-only. On macOS do not add `--no-gui` when a dialog is wanted. The installer saves keys outside the skill with mode 600. Existing trusted configuration can be supplied with --env-file. A config for another provider must include its matching base URL. Never put keys in chat, CLI arguments, or shared artifacts.
 
-For an update with an existing non-empty config file, preserve the configuration and do not force the user to enter credentials again unless they ask to reconfigure it.
-
-## Required Agent Workflow
+## Required Agent Workflow for API
 
 Before any transcription API call, resolve the requested deliverable:
 
@@ -56,18 +48,18 @@ Run `scripts/whisper-transcribe --help` for all flags.
 On macOS, open `scripts/install-whisper-skill.command`. The installer:
 
 - prompts for the API key in a hidden field;
-- prompts for the API base URL, defaulting to `https://air.cgu.edu.tw/cgullmapi/v1`;
+- prompts for the API base URL, defaulting to `https://api.openai.com/v1`;
 - installs the skill under `${CODEX_HOME:-$HOME/.codex}/skills/whisper`;
-- writes credentials to `${XDG_CONFIG_HOME:-$HOME/.config}/whisper/openai.env` with mode `600`.
+- writes credentials to `${XDG_CONFIG_HOME:-$HOME/.config}/whisper/openai-official.env` with mode `600`.
 
 Run `scripts/install-whisper-skill.command --no-gui` for terminal prompts or on systems without macOS dialogs. Never add the generated `openai.env` to the skill folder or a shared archive.
 
 ## Defaults
 
-- Base URL: `OPENAI_BASE_URL` when set, otherwise `https://air.cgu.edu.tw/cgullmapi/v1`
+- Base URL: `OPENAI_BASE_URL` when set, otherwise `https://api.openai.com/v1`
 - Endpoint: `/audio/transcriptions`
-- Model: `whisper-1`
-- Response format: `verbose_json`
+- Model: `gpt-transcribe`
+- Response format: `json`
 - Client-side upload safety limit: 24 MiB, configurable with `--max-upload-mib` or `WHISPER_MAX_UPLOAD_MIB`. This is a conservative client setting, not a claim about the provider's exact limit.
 - Required tools: `curl`, `ffmpeg`, `jq`
 - Auth: read the API key from `OPENAI_API_KEY` or `--api-key-env`; when neither `--env-file` nor an API key is supplied, load the installer-created config file automatically.
